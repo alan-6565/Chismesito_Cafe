@@ -3,14 +3,15 @@ import { randomInt } from "crypto";
 import { supabaseAdmin } from "./supabase";
 import { createGiftCard, describeValue, formatCode, type GiftCard } from "./gift-cards";
 import { resend, FROM_ADDRESS, sendGiftCardEmail } from "./email";
-import { GIVEAWAY_PRIZES, formatMonth, giveawayMonth } from "./giveaway";
+import { GIVEAWAY_PRIZES, MONTH_WINNERS, formatMonth, giveawayMonth } from "./giveaway";
 
 export type DrawResult =
   | { ok: true; winner: { name: string; emailed: boolean } }
   | { ok: false; status: number; error: string };
 
 /**
- * Draws one random entry from the month — so each extra entry is an extra
+ * Draws one random entry from the month (or the winner set in
+ * MONTH_WINNERS) — so each extra entry is an extra
  * chance — gives that person every prize as a gift card by email, and emails
  * the staff inbox who won.
  */
@@ -23,7 +24,25 @@ export async function drawGiveawayWinner(month: string): Promise<DrawResult> {
   if (entries.some((e) => e.won_at)) return { ok: false, status: 409, error: "A winner was already picked for this month" };
   if (!entries.length) return { ok: false, status: 400, error: "No entries this month" };
 
-  const winner = entries[randomInt(entries.length)];
+  let winner = entries[randomInt(entries.length)];
+  const chosen = MONTH_WINNERS[month];
+  if (chosen) {
+    // Chismesito already picked this month's winner: record them, never a random one.
+    const want = nameWords(chosen);
+    const matches = entries.filter((e) => {
+      const have = nameWords(e.name || "");
+      return want.every((w) => have.some((h) => h === w || h.startsWith(w) || w.startsWith(h)));
+    });
+    const people = new Set(matches.map((e) => e.email_normalized));
+    if (people.size !== 1) {
+      const error = matches.length
+        ? `More than one entry matches "${chosen}". Pick the winner from the dashboard.`
+        : `No entry matches "${chosen}". Check the name in giveaway.ts or pick from the dashboard.`;
+      await emailStaffProblem(month, error);
+      return { ok: false, status: 409, error };
+    }
+    winner = matches[0];
+  }
   const prizeTitle = GIVEAWAY_PRIZES.map((p) => p.title).join(" + ");
 
   // Claim the win before making any prizes. The one-winner-per-month index
@@ -76,6 +95,27 @@ export async function monthToDraw(): Promise<string | null> {
   const { data } = await supabaseAdmin.from("giveaway_entries").select("won_at").eq("month", previous);
   if (!data?.length || data.some((e) => e.won_at)) return null;
   return previous;
+}
+
+/** "Alexander  Flores" -> ["alexander", "flores"] (lowercase, no accents). */
+function nameWords(name: string): string[] {
+  return name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+}
+
+/** Tells the staff inbox the chosen winner couldn't be recorded, so nothing goes out silently wrong. */
+async function emailStaffProblem(month: string, problem: string): Promise<void> {
+  const to = process.env.STAFF_EMAIL;
+  if (!resend || !to) return;
+  const { error } = await resend.emails.send({
+    from: FROM_ADDRESS,
+    to,
+    subject: `${formatMonth(month)} giveaway: winner not recorded yet`,
+    html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;">
+      <p>${escapeHtml(problem)}</p>
+      <p style="color:#6b4a50;">No prize was sent. Open the Giveaway page of your dashboard to finish it.</p>
+    </div>`,
+  });
+  if (error) console.error("[email] giveaway problem email failed:", error);
 }
 
 function escapeHtml(text: string): string {

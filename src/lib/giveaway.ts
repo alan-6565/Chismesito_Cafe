@@ -6,6 +6,13 @@ export const GIVEAWAY_PRIZES: { title: string; detail: string; kind: GiftCardKin
   { title: "2 Free Drinks", detail: "Any size, any flavor", kind: "drinks", value: 2 },
 ];
 
+// Months whose winner Chismesito already picked. On the 1st at midnight the
+// website marks this person's entry as the winner (instead of a random draw)
+// and sends the usual prize + staff emails. The name must match their entry.
+export const MONTH_WINNERS: Record<string, string> = {
+  "2026-11": "Alexander Flores",
+};
+
 const TIMEZONE = "America/Los_Angeles";
 
 /** Pacific date ("2026-10-12") of the given instant. */
